@@ -16,6 +16,7 @@ dependencies = [
     "httpx",
     "apscheduler~=3.10",
     "aiomysql",
+    "PyMySQL<1.2",
     "aiosqlite",
     "pydantic-settings",
     "jinja2",

@@ -6,6 +6,7 @@ pdfplumber
 httpx
 apscheduler~=3.10
 aiomysql
+PyMySQL<1.2  # 1.2 removed escape_bytes_prefixed, which aiomysql 0.3.x still calls
 aiosqlite
 pydantic-settings
 jinja2

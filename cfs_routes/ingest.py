@@ -83,6 +83,8 @@ async def fetch_and_parse_cycle(db: AsyncSession, cycle: AiracCycle) -> None:
             cycle.status = CycleStatus.fetched
             await db.commit()
         except Exception as exc:
+            await db.rollback()
+            await db.refresh(cycle)
             logger.error("Failed to fetch PDF for cycle %s: %s", cycle.cycle_ident, exc)
             cycle.status = CycleStatus.failed
             cycle.error_message = str(exc)
@@ -101,6 +103,8 @@ async def fetch_and_parse_cycle(db: AsyncSession, cycle: AiracCycle) -> None:
         total_routes = sum(len(s.routes) for s in sections)
         logger.info("Cycle %s: parsed %d routes", cycle.cycle_ident, total_routes)
     except Exception as exc:
+        await db.rollback()
+        await db.refresh(cycle)
         logger.error("Failed to parse PDF for cycle %s: %s", cycle.cycle_ident, exc)
         cycle.status = CycleStatus.failed
         cycle.error_message = str(exc)
