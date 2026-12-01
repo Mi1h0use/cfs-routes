@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from cfs_routes.airac import CfsCycle
 from cfs_routes.config import settings
-from cfs_routes.fetcher import extract_text_from_pdf, fetch_pdf, pdf_url_for_date
+from cfs_routes.fetcher import extract_pages_from_pdf, fetch_pdf, pdf_url_for_date
 from cfs_routes.models import AiracCycle, AiracCyclePdf, CycleStatus, MandatoryRoute
-from cfs_routes.parser import parse_pdf_text
+from cfs_routes.parser import FirSection, find_suspicious_routes, parse_pdf_pages
 
 logger = logging.getLogger(__name__)
 
@@ -93,15 +93,8 @@ async def fetch_and_parse_cycle(db: AsyncSession, cycle: AiracCycle) -> None:
 
     # Parse
     try:
-        text = await extract_text_from_pdf(pdf_bytes)
-        sections = await asyncio.to_thread(parse_pdf_text, text)
-        await _store_sections(db, cycle, sections)
-        cycle.parsed_at = datetime.now(timezone.utc)
-        cycle.status = CycleStatus.parsed
-        cycle.error_message = None
-        await db.commit()
-        total_routes = sum(len(s.routes) for s in sections)
-        logger.info("Cycle %s: parsed %d routes", cycle.cycle_ident, total_routes)
+        sections = await parse_pdf(pdf_bytes, cycle.cycle_ident)
+        await store_parsed_cycle(db, cycle, sections)
     except Exception as exc:
         await db.rollback()
         await db.refresh(cycle)
@@ -111,14 +104,36 @@ async def fetch_and_parse_cycle(db: AsyncSession, cycle: AiracCycle) -> None:
         await db.commit()
 
 
-async def _store_sections(db: AsyncSession, cycle: AiracCycle, sections) -> None:
-    """Persist parsed routes, replacing any existing data for this cycle."""
+async def parse_pdf(pdf_bytes: bytes, cycle_ident: str) -> list[FirSection]:
+    """Extract and parse a CFS PDF, logging any rows that look mis-parsed."""
+    pages = await extract_pages_from_pdf(pdf_bytes)
+    sections = await asyncio.to_thread(parse_pdf_pages, pages)
+    warnings = find_suspicious_routes(sections)
+    for w in warnings:
+        logger.warning("Cycle %s: %s", cycle_ident, w)
+    total_routes = sum(len(s.routes) for s in sections)
+    logger.info(
+        "Cycle %s: parsed %d routes, %d parser warning(s)", cycle_ident, total_routes, len(warnings)
+    )
+    return sections
+
+
+async def store_parsed_cycle(db: AsyncSession, cycle: AiracCycle, sections: list[FirSection]) -> None:
+    """Replace the cycle's routes and mark it parsed, in a single transaction."""
+    await _store_sections(db, cycle, sections)
+    cycle.parsed_at = datetime.now(timezone.utc)
+    cycle.status = CycleStatus.parsed
+    cycle.error_message = None
+    await db.commit()
+
+
+async def _store_sections(db: AsyncSession, cycle: AiracCycle, sections: list[FirSection]) -> None:
+    """Stage the parsed routes, replacing any existing data for this cycle. Does not commit."""
     from sqlalchemy import delete
 
     await db.execute(
         delete(MandatoryRoute).where(MandatoryRoute.cycle_id == cycle.id)
     )
-    await db.commit()
 
     for sec in sections:
         for r in sec.routes:
@@ -136,5 +151,3 @@ async def _store_sections(db: AsyncSession, cycle: AiracCycle, sections) -> None
                 raw_line=r.raw_line,
             )
             db.add(route_rec)
-
-    await db.commit()

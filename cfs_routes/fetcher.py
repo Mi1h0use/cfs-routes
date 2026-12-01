@@ -12,6 +12,7 @@ from datetime import date
 import httpx
 
 from cfs_routes.config import settings
+from cfs_routes.parser import Page, Word
 
 logger = logging.getLogger(__name__)
 
@@ -40,25 +41,26 @@ async def fetch_pdf(effective: date, timeout: float = 60.0) -> bytes:
     return response.content
 
 
-async def extract_text_from_pdf(pdf_bytes: bytes) -> str:
+async def extract_pages_from_pdf(pdf_bytes: bytes) -> list[Page]:
     """
-    Extract raw text from PDF bytes using pdfplumber.
-    Returns all pages concatenated with form-feed separators.
+    Extract positioned words from every page of the PDF.
     Runs in a worker thread: pdfplumber is synchronous and slow enough to stall the event loop.
     """
-    return await asyncio.to_thread(_extract_text, pdf_bytes)
+    return await asyncio.to_thread(extract_pages, pdf_bytes)
 
 
-def _extract_text(pdf_bytes: bytes) -> str:
+def extract_pages(pdf_bytes: bytes) -> list[Page]:
     import io
 
     import pdfplumber
 
-    pages: list[str] = []
+    pages: list[Page] = []
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         for page in pdf.pages:
-            text = page.extract_text(x_tolerance=3, y_tolerance=3)
-            if text:
-                pages.append(text)
+            words = page.extract_words(x_tolerance=3, y_tolerance=3)
+            pages.append(Page(
+                words=[Word(text=w["text"], x0=w["x0"], top=w["top"]) for w in words],
+                right=page.bbox[2],
+            ))
 
-    return "\f".join(pages)
+    return pages

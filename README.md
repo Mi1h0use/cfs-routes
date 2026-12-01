@@ -35,6 +35,17 @@ Copy `.env.example` to `.env` and adjust:
 
 > **Note on `PDF_BASE_URL`:** You will need to configure a PDF source that serves CFS Preferred IFR Routes with this URL format. The source I used is not included in this repository.
 
+## Re-parsing stored cycles
+
+Cycles whose PDF is stored in `airac_cycle_pdfs` can be re-parsed after a parser fix.
+Each cycle's routes are replaced in a single transaction; cycles without a stored PDF are skipped.
+
+```bash
+python -m cfs_routes.reparse --cycle 2611            # one or more cycles (repeat --cycle)
+python -m cfs_routes.reparse --all                   # every cycle with a stored PDF
+python -m cfs_routes.reparse --all --dry-run         # print the route diff, write nothing
+```
+
 ## Docker
 
 ```bash
